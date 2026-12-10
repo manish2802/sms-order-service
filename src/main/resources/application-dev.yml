@@ -52,7 +52,7 @@ eureka:
 grpc:
   client:
     wallet-service:
-      address: static://sms-wallet-service:9090
+      address: static://sms-wallet-service:9009
       negotiationType: plaintext
 
 resilience4j:

@@ -20,7 +20,7 @@ public class WalletServiceProxy {
     )
     public boolean validateWallet(
             String accountNumber,
-            long orderValue) {
+            double orderValue) {
 
         return walletGrpcClient.validateBalance(
             accountNumber,
@@ -30,7 +30,7 @@ public class WalletServiceProxy {
 
     public boolean walletFallback(
             String accountNumber,
-            long orderValue,
+            double orderValue,
             Throwable throwable) {
 
         throw new WalletServiceUnavailableException(

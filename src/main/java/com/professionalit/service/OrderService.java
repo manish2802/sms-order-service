@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
@@ -17,127 +18,98 @@ import com.professionalit.model.OrderResponse;
 import com.professionalit.model.RiskRequest;
 import com.professionalit.model.RiskResponse;
 import com.professionalit.repository.OrderRepository;
+
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class OrderService {
 
-    private final OrderRepository orderRepository;
-    private final KafkaTemplate<String, OrderExecutionEvent> kafkaTemplate;
+	private final OrderRepository orderRepository;
+	private final KafkaTemplate<String, OrderExecutionEvent> kafkaTemplate;
 
-    private final WalletServiceProxy walletServiceProxy;
-    private final RiskServiceProxy riskServiceProxy;
+	private final WalletServiceProxy walletServiceProxy;
+	private final RiskServiceProxy riskServiceProxy;
 
-    // =========================================================
-    // PLACE ORDER
-    // =========================================================
+	// =========================================================
+	// PLACE ORDER
+	// =========================================================
 
-    public OrderResponse placeOrder(OrderRequest request) {
+	public OrderResponse placeOrder(OrderRequest request) {
+		log.info("Creating order: symbol={}, side={}", request.getSymbol());
 
-        // 1. Calculate order value
-        long orderValue = request.getPrice()
-                .multiply(BigDecimal.valueOf(request.getQuantity()))
-                .longValueExact();
+		// 1. Calculate order value
+		double orderValue = request.getPrice().multiply(BigDecimal.valueOf(request.getQuantity())).doubleValue();
 
-        // 2. Wallet validation - SYNC gRPC + CIRCUIT BREAKER
-        boolean walletApproved = walletServiceProxy.validateWallet(
-                request.getAccountNumber(),
-                orderValue
-        );
+		// 2. Wallet validation - SYNC gRPC + CIRCUIT BREAKER
+		boolean walletApproved = walletServiceProxy.validateWallet(request.getAccountNumber(), orderValue);
 
-        if (!walletApproved) {
-            throw new WalletValidationException(
-                    "Insufficient wallet balance for account: "
-                            + request.getAccountNumber()
-            );
-        }
+		if (!walletApproved) {
+			throw new WalletValidationException(
+					"Insufficient wallet balance for account: " + request.getAccountNumber());
+		}
 
-        // 3. Prepare risk request
-        RiskRequest riskRequest = RiskRequest.builder()
-                .accountNumber(request.getAccountNumber())
-                .symbol(request.getSymbol())
-                .quantity(request.getQuantity())
-                .price(request.getPrice())
-                .type(request.getType().name())
-                .build();
+		// 3. Prepare risk request
+		RiskRequest riskRequest = RiskRequest.builder().accountNumber(request.getAccountNumber())
+				.symbol(request.getSymbol()).quantity(request.getQuantity()).price(request.getPrice())
+				.type(request.getType().name()).build();
 
-        // 4. Risk validation - SYNC Feign + CIRCUIT BREAKER
-        RiskResponse riskResponse =
-                riskServiceProxy.validateRisk(riskRequest);
+		// 4. Risk validation - SYNC Feign + CIRCUIT BREAKER
+		RiskResponse riskResponse = riskServiceProxy.validateRisk(riskRequest);
 
-        if (!riskResponse.isApproved()) {
-            throw new RiskValidationException(
-                    "Order rejected by risk service: "
-                            + riskResponse.getMessage()
-            );
-        }
+		if (!riskResponse.isApproved()) {
+			throw new RiskValidationException("Order rejected by risk service: " + riskResponse.getMessage());
+		}
 
-        // 5. Create order
-        Order order = Order.builder()
-                .orderId(UUID.randomUUID().toString())
-                .accountNumber(request.getAccountNumber())
-                .symbol(request.getSymbol())
-                .quantity(request.getQuantity())
-                .price(request.getPrice())
-                .type(request.getType())
-                .status(OrderStatus.PENDING)
-                .createdDate(LocalDateTime.now())
-                .build();
+		// 5. Create order
+		Order order = Order.builder().orderId(UUID.randomUUID().toString()).accountNumber(request.getAccountNumber())
+				.symbol(request.getSymbol()).quantity(request.getQuantity()).price(request.getPrice())
+				.type(request.getType()).status(OrderStatus.PENDING).createdDate(LocalDateTime.now()).build();
 
-        // 6. Save order
-        orderRepository.save(order);
+		// 6. Save order
+		orderRepository.save(order);
 
-        // 7. Publish order execution event asynchronously
-        OrderExecutionEvent event = OrderExecutionEvent.builder()
-                .orderId(order.getOrderId())
-                .accountNumber(order.getAccountNumber())
-                .symbol(order.getSymbol())
-                .quantity(order.getQuantity())
-                .price(order.getPrice())
-                .type(order.getType())
-                .build();
+		// 7. Publish order execution event asynchronously
+		OrderExecutionEvent event = OrderExecutionEvent.builder().orderId(order.getOrderId())
+				.accountNumber(order.getAccountNumber()).symbol(order.getSymbol()).quantity(order.getQuantity())
+				.price(order.getPrice()).type(order.getType()).build();
 
-        kafkaTemplate.send(
-                "order.execution",
-                order.getSymbol(),
-                event
-        );
+		kafkaTemplate.send("order.execution", order.getSymbol(), event);
 
-        // 8. Return response
-        return mapToResponse(order);
-    }
+		// 8. Return response
+		return mapToResponse(order);
+	}
 
-    // =========================================================
-    // GET ORDER BY ID
-    // =========================================================
+	// =========================================================
+	// GET ORDER BY ID
+	// =========================================================
 
-    public OrderResponse getOrder(String orderId) {
+	@Cacheable(
+		    cacheNames = "orders",
+		    key = "#orderId"
+		)
+		public OrderResponse getOrder(String orderId) {
 
-        Order order = orderRepository.findByOrderId(orderId)
-                .orElseThrow(() ->
-                        new RuntimeException(
-                                "Order not found: " + orderId
-                        )
-                );
+		    log.info("Fetching order from database: {}", orderId);
 
-        return mapToResponse(order);
-    }
+		    Order order = orderRepository.findByOrderId(orderId)
+		            .orElseThrow(() ->
+		                new RuntimeException("Order not found: " + orderId)
+		            );
 
-    // =========================================================
-    // ENTITY TO RESPONSE MAPPING
-    // =========================================================
+		    return mapToResponse(order);
+		}
 
-    private OrderResponse mapToResponse(Order order) {
+	// =========================================================
+	// ENTITY TO RESPONSE MAPPING
+	// =========================================================
 
-        return OrderResponse.builder()
-                .orderId(order.getOrderId())
-                .accountNumber(order.getAccountNumber())
-                .symbol(order.getSymbol())
-                .quantity(order.getQuantity())
-                .price(order.getPrice())
-                .type(order.getType().name())
-                .status(order.getStatus())
-                .build();
-    }
+	private OrderResponse mapToResponse(Order order) {
+
+		return OrderResponse.builder().orderId(order.getOrderId()).accountNumber(order.getAccountNumber())
+				.symbol(order.getSymbol()).quantity(order.getQuantity()).price(order.getPrice())
+				.type(order.getType().name()).status(order.getStatus()).build();
+	}
 }

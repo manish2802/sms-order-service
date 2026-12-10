@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.CrossOrigin;
 
 import com.professionalit.model.OrderRequest;
 import com.professionalit.model.OrderResponse;
@@ -17,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping("/api/v1/orders")
+@CrossOrigin(origins = {"http://localhost:5000", "http://localhost:4200"})
 @RequiredArgsConstructor
 public class OrderController {
 

@@ -26,4 +26,6 @@ public class OrderExecutionEvent {
     private BigDecimal price;
 
     private OrderType type;
+    
+    
 }

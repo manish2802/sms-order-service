@@ -58,6 +58,14 @@ public class ApiExceptionHandler {
                 .body(new ErrorResponse(exception.getMessage()));
     }
 
+        @ExceptionHandler(WalletServiceUnavailableException.class)
+        public ResponseEntity<ErrorResponse> handleWalletServiceUnavailable(
+            WalletServiceUnavailableException exception) {
+
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body(new ErrorResponse(exception.getMessage()));
+        }
+
     public record ErrorResponse(String message) {
     }
 }
